@@ -1,0 +1,66 @@
+# Builds a Windows installer of Koharu with koharu-reader-controls.patch applied.
+# The steps follow koharu-rs/koharu's own build.yml and release.yml.
+name: Build patched Koharu
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Koharu release to patch
+        default: '0.128.0'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      VERSION: ${{ inputs.version }}
+    steps:
+      # The patch has LF line endings, so the sources must keep theirs.
+      - run: git config --global core.autocrlf false
+
+      - name: Get Koharu
+        uses: actions/checkout@v7
+        with:
+          repository: koharu-rs/koharu
+          ref: refs/tags/${{ inputs.version }}
+          persist-credentials: false
+
+      - name: Get the patch
+        uses: actions/checkout@v7
+        with:
+          path: _patch
+          persist-credentials: false
+
+      - name: Apply the patch
+        run: git apply --verbose _patch/koharu-reader-controls.patch
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install LLVM
+        uses: momo5502/install-llvm-action@7372aab026498959cff47c82953ba378477d4b00
+        with:
+          version: '22.1.8'
+
+      - name: Install NASM
+        uses: ilammy/setup-nasm@v1
+
+      - run: bun install
+
+      # The updater's files need Koharu's private signing key, so they're left out.
+      - name: Build the installer
+        shell: bash
+        run: |
+          cargo tauri build --bundles nsis \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koharu-${{ inputs.version }}-reader-controls
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
